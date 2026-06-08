@@ -1,0 +1,17 @@
+[Unit]
+Description=FunASR Streaming ASR Service
+After=network.target
+
+[Service]
+Type=simple
+User=funasr
+WorkingDirectory=/opt/funasr-streaming-server
+Environment=HOST=0.0.0.0
+Environment=PORT=8765
+Environment=DEVICE=cuda
+ExecStart=/opt/funasr-streaming-server/start.sh
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

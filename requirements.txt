@@ -1,0 +1,26 @@
+# FunASR 流式语音识别服务 — 依赖
+# pip install -r requirements.txt
+
+# 核心引擎
+funasr>=1.2.0
+modelscope>=1.10.0
+torch>=2.0.0
+torchaudio>=2.0.0
+
+# Web 框架
+fastapi>=0.100.0
+uvicorn[standard]>=0.20.0
+websockets>=12.0
+python-multipart>=0.0.5
+
+# 音频处理
+numpy>=1.24.0
+soundfile>=0.12.0
+librosa>=0.10.0
+openai-whisper>=20231117   # 用于加载非标准音频格式
+
+# 中文分词（标点模型需要）
+jieba>=0.42.0
+
+# 科学计算
+scipy>=1.10.0

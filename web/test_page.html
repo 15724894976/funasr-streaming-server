@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FunASR 语音识别测试</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, sans-serif; background: #f5f5f5; color: #333; }
+  .container { max-width: 800px; margin: 40px auto; padding: 20px; }
+  .card { background: #fff; border-radius: 12px; padding: 24px; margin-bottom: 16px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+  h1 { font-size: 24px; margin-bottom: 8px; }
+  .subtitle { color: #666; font-size: 14px; margin-bottom: 24px; }
+
+  /* WebSocket test */
+  .ws-status { display: inline-block; padding: 4px 12px; border-radius: 12px; font-size: 12px; font-weight: 600; }
+  .ws-status.connected { background: #d4edda; color: #155724; }
+  .ws-status.disconnected { background: #f8d7da; color: #721c24; }
+  .ws-status.connecting { background: #fff3cd; color: #856404; }
+
+  #ws-text { min-height: 60px; padding: 12px; background: #f8f9fa; border-radius: 8px; margin: 12px 0; font-size: 16px; line-height: 1.6; white-space: pre-wrap; }
+  #ws-final { min-height: 40px; padding: 12px; background: #e8f5e9; border-radius: 8px; margin: 12px 0; font-size: 14px; color: #2e7d32; }
+
+  .btn { display: inline-block; padding: 10px 20px; border: none; border-radius: 8px; font-size: 14px; cursor: pointer; transition: opacity 0.2s; }
+  .btn:hover { opacity: 0.85; }
+  .btn-primary { background: #1976d2; color: #fff; }
+  .btn-danger  { background: #d32f2f; color: #fff; }
+  .btn-outline { background: #fff; color: #1976d2; border: 1px solid #1976d2; }
+
+  .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+  /* REST API test */
+  .file-zone { border: 2px dashed #ccc; border-radius: 8px; padding: 24px; text-align: center; cursor: pointer; transition: border-color 0.2s; margin-bottom: 12px; }
+  .file-zone:hover, .file-zone.dragover { border-color: #1976d2; }
+  .file-name { font-size: 13px; color: #666; margin-top: 8px; }
+
+  .result-box { margin-top: 12px; padding: 12px; background: #f8f9fa; border-radius: 8px; font-size: 15px; line-height: 1.7; max-height: 300px; overflow-y: auto; }
+  .result-box .text { font-size: 16px; }
+  .result-box .seg { color: #666; font-size: 13px; border-bottom: 1px solid #eee; padding: 4px 0; }
+  .result-box .meta { color: #999; font-size: 12px; margin-top: 8px; }
+
+  .loading { display: inline-block; width: 16px; height: 16px; border: 2px solid #ccc; border-top-color: #1976d2; border-radius: 50%; animation: spin 0.6s linear infinite; vertical-align: middle; margin-right: 6px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .server-url { display: flex; gap: 8px; align-items: center; margin-bottom: 16px; }
+  .server-url input { flex: 1; padding: 8px 12px; border: 1px solid #ddd; border-radius: 6px; font-size: 14px; }
+  .section-title { font-size: 16px; font-weight: 600; margin-bottom: 12px; color: #333; }
+  hr { border: none; border-top: 1px solid #eee; margin: 20px 0; }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>FunASR 语音识别测试</h1>
+  <p class="subtitle">WebSocket 流式识别 + REST API 批量转写</p>
+
+  <div class="card">
+    <div class="server-url">
+      <span>服务器:</span>
+      <input type="text" id="serverHost" value="localhost" placeholder="主机">
+      <input type="number" id="serverPort" value="8765" placeholder="端口" style="width:80px">
+      <button class="btn btn-outline" onclick="checkHealth()">检测</button>
+      <span id="healthStatus"></span>
+    </div>
+  </div>
+
+  <!-- REST API -->
+  <div class="card">
+    <div class="section-title">📁 REST API — 上传文件转写</div>
+    <div class="file-zone" id="fileZone" onclick="document.getElementById('fileInput').click()">
+      <div>点击选择音频文件 或 拖拽到此处</div>
+      <div class="file-name" id="fileName">支持: wav, mp3, m4a, flac, ogg, wma, webm, aac, amr</div>
+    </div>
+    <input type="file" id="fileInput" accept="audio/*" style="display:none" onchange="handleFile(this.files[0])">
+    <button class="btn btn-primary" id="uploadBtn" onclick="uploadFile()" disabled>开始转写</button>
+    <span id="uploadStatus"></span>
+    <div class="result-box" id="resultBox" style="display:none"></div>
+  </div>
+
+  <!-- WebSocket -->
+  <div class="card">
+    <div class="section-title">🎙️ WebSocket — 流式模拟发送</div>
+    <div>
+      <span class="ws-status disconnected" id="wsStatus">未连接</span>
+      <button class="btn btn-primary" id="wsConnectBtn" onclick="toggleWS()">连接</button>
+      <button class="btn btn-outline" id="wsSendBtn" onclick="sendTestAudio()" disabled>发送测试音频</button>
+    </div>
+    <div id="ws-text"></div>
+    <div id="ws-final"></div>
+  </div>
+</div>
+
+<script>
+const API_BASE = () => `http://${g('serverHost').value}:${g('serverPort').value}`;
+const WS_URL = () => `ws://${g('serverHost').value}:${g('serverPort').value}/stream/asr`;
+const g = id => document.getElementById(id);
+
+// ========== 健康检查 ==========
+async function checkHealth() {
+  const s = g('healthStatus');
+  s.innerHTML = '<span class="loading"></span>';
+  try {
+    const r = await fetch(`${API_BASE()}/health`, { signal: AbortSignal.timeout(3000) });
+    const d = await r.json();
+    s.innerHTML = `<span style="color:green;font-size:13px">✅ ${d.device} / CUDA: ${d.cuda_available}</span>`;
+  } catch (e) {
+    s.innerHTML = '<span style="color:red;font-size:13px">❌ 无法连接</span>';
+  }
+}
+
+// ========== 文件上传 ==========
+let selectedFile = null;
+
+g('fileZone').addEventListener('dragover', e => { e.preventDefault(); g('fileZone').classList.add('dragover'); });
+g('fileZone').addEventListener('dragleave', () => g('fileZone').classList.remove('dragover'));
+g('fileZone').addEventListener('drop', e => {
+  e.preventDefault();
+  g('fileZone').classList.remove('dragover');
+  handleFile(e.dataTransfer.files[0]);
+});
+
+function handleFile(file) {
+  if (!file) return;
+  selectedFile = file;
+  g('fileName').textContent = `已选择: ${file.name} (${(file.size/1024).toFixed(1)} KB)`;
+  g('uploadBtn').disabled = false;
+}
+
+async function uploadFile() {
+  if (!selectedFile) return;
+  const btn = g('uploadBtn');
+  const status = g('uploadStatus');
+  const box = g('resultBox');
+  btn.disabled = true;
+  status.innerHTML = '<span class="loading"></span> 转写中...';
+  box.style.display = 'none';
+
+  const fd = new FormData();
+  fd.append('file', selectedFile);
+  fd.append('language', 'zh');
+  fd.append('output_format', 'json');
+
+  try {
+    const t0 = Date.now();
+    const r = await fetch(`${API_BASE()}/api/transcribe`, { method: 'POST', body: fd });
+    const d = await r.json();
+    const elapsed = ((Date.now() - t0) / 1000).toFixed(1);
+
+    box.style.display = 'block';
+    box.innerHTML = `
+      <div class="text">${d.text || '(无内容)'}</div>
+      ${d.segments?.length ? '<hr>' + d.segments.map(s => `<div class="seg">[${s.start}s-${s.end}s] ${s.text}</div>`).join('') : ''}
+      <div class="meta">⏱ ${elapsed}s | 音频 ${d.duration}s | RTF: ${d.rtf}</div>
+    `;
+    status.innerHTML = '<span style="color:green">✅ 完成</span>';
+  } catch (e) {
+    status.innerHTML = `<span style="color:red">❌ ${e.message}</span>`;
+  }
+  btn.disabled = false;
+}
+
+// ========== WebSocket ==========
+let ws = null;
+
+function setWSState(state) {
+  const el = g('wsStatus');
+  el.className = 'ws-status ' + state;
+  el.textContent = {connected:'已连接', disconnected:'未连接', connecting:'连接中...'}[state];
+}
+
+async function toggleWS() {
+  if (ws) { ws.close(); ws = null; return; }
+  setWSState('connecting');
+  ws = new WebSocket(WS_URL());
+  ws.binaryType = 'arraybuffer';
+
+  ws.onopen = () => {
+    setWSState('connected');
+    g('wsConnectBtn').textContent = '断开';
+    g('wsSendBtn').disabled = false;
+  };
+
+  ws.onmessage = e => {
+    if (typeof e.data === 'string') {
+      const msg = JSON.parse(e.data);
+      if (msg.type === 'ready') {
+        console.log('握手:', msg.message);
+      } else if (msg.type === 'partial') {
+        g('ws-text').textContent = msg.text;
+      } else if (msg.type === 'final') {
+        g('ws-final').textContent = '📝 ' + msg.text;
+      } else if (msg.type === 'error') {
+        g('ws-text').textContent = '❌ ' + msg.message;
+      }
+    }
+  };
+
+  ws.onclose = () => {
+    setWSState('disconnected');
+    g('wsConnectBtn').textContent = '连接';
+    g('wsSendBtn').disabled = true;
+    ws = null;
+  };
+
+  ws.onerror = () => { setWSState('disconnected'); ws = null; };
+}
+
+// 生成测试音频并发送
+async function sendTestAudio() {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  g('ws-text').textContent = '';
+  g('ws-final').textContent = '';
+
+  // 发送 2 秒静音 + 1 秒 440Hz 纯音（模拟测试）
+  const sr = 16000;
+  const dur = 3;
+  const samples = sr * dur;
+  const buf = new Int16Array(samples);
+
+  // 第 1-1.5 秒: 440Hz 正弦波
+  for (let i = Math.floor(sr * 1.0); i < Math.floor(sr * 1.5); i++) {
+    buf[i] = Math.sin(2 * Math.PI * 440 * (i - sr * 1.0) / sr) * 16000;
+  }
+
+  // 分块发送 (~200ms)
+  const chunkSize = Math.floor(sr * 0.2);
+  for (let i = 0; i < samples; i += chunkSize) {
+    const chunk = buf.slice(i, i + chunkSize);
+    ws.send(chunk.buffer);
+    await new Promise(r => setTimeout(r, 200));
+  }
+
+  ws.send(JSON.stringify({type: 'end'}));
+}
+
+// 初始化
+checkHealth();
+</script>
+</body>
+</html>
